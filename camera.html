@@ -262,7 +262,7 @@
 </div>
 
 <script>
-const VERSAO_PAGINA = "C82";   // ao publicar mudança, aumentar aqui E em camera_versao.json
+const VERSAO_PAGINA = "C83";   // ao publicar mudança, aumentar aqui E em camera_versao.json
 window.addEventListener("error", e => { const el = document.getElementById("rotaInfo"); if (el) el.textContent = "⚠ Erro na página: " + e.message; });
 window.addEventListener("unhandledrejection", e => { const el = document.getElementById("rotaInfo"); if (el) el.textContent = "⚠ " + (e.reason && e.reason.message || e.reason); });
 const $ = id => document.getElementById(id);
@@ -1419,6 +1419,10 @@ async function entrarEspera() {
           if (topico !== "anjo") return;
           let m; try { m = JSON.parse(dec.decode(payload)); } catch { return; }
           if (m.tipo === "sos_fim") { ls.del("anjo.sosResetPendente"); return; }
+          if (m.tipo === "desconectar") {   // C83: desconectado na central com a página parada: sai da espera
+            avisoCentral = m.bloqueado ? "⛔ Bloqueado pela central — só volta com um QR novo" : "⏏ Desconectado pela central — toque em ▶ Iniciar para transmitir";
+            esperaFim = "fim"; sairEspera(); return;
+          }
           if (m.tipo === "reconectar") { falar("A central reconectou. Iniciando transmissão.", 1, "reconectar", 0); iniciar(); }
         })
         .on(R.RoomEvent.Disconnected, () => { clearInterval(esperaHb); espera = null; if (emEspera) setTimeout(entrarEspera, 5000); });
