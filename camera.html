@@ -262,7 +262,7 @@
 </div>
 
 <script>
-const VERSAO_PAGINA = "C83";   // ao publicar mudança, aumentar aqui E em camera_versao.json
+const VERSAO_PAGINA = "C84";   // ao publicar mudança, aumentar aqui E em camera_versao.json
 window.addEventListener("error", e => { const el = document.getElementById("rotaInfo"); if (el) el.textContent = "⚠ Erro na página: " + e.message; });
 window.addEventListener("unhandledrejection", e => { const el = document.getElementById("rotaInfo"); if (el) el.textContent = "⚠ " + (e.reason && e.reason.message || e.reason); });
 const $ = id => document.getElementById(id);
@@ -1770,7 +1770,8 @@ async function abrirMidiaLocal() {
   try {
     const comVideo = !soPosicao || sosAtivo;
     const s = await navigator.mediaDevices.getUserMedia({ audio: true,
-      video: comVideo ? { facingMode: frontal || sosAtivo ? "user" : "environment", width: { ideal: 960 }, height: { ideal: 540 } } : false });
+      video: comVideo ? await (async () => { const id = await idCamera(frontal || sosAtivo);
+        return { ...(id ? { deviceId: { exact: id } } : { facingMode: frontal || sosAtivo ? "user" : "environment" }), width: { ideal: 960 }, height: { ideal: 540 } }; })() : false });
     if (!ativo || (room && room.state === "connected")) { s.getTracks().forEach(t => t.stop()); return; }
     streamLocal = s; $("video").srcObject = s;
     const a = s.getAudioTracks()[0]; if (a) ligarGrito(a);   // o SOS automático (grito) continua valendo
@@ -2097,16 +2098,40 @@ $("btIniciar").onclick = async () => {
   if (ativo && sosAtivo) { $("btIniciar").textContent = "▶ Iniciar transmissão"; $("btIniciar").className = "verde"; return; }   // SOS: não para
   if (ativo) { await parar(); if (versaoNova) recarregar(); else setTimeout(entrarEspera, 1500); } else iniciar(); };
 $("btGravar").onclick = () => { gravar = !gravar; ls.set("anjo.gravar", gravar ? "1" : "0"); botaoGravar(); enviar({ tipo:"gravar", ligar: gravar || sosAtivo }); };
+// C84: no Android (Galaxy) pedir só facingMode "user" às vezes devolve a câmera traseira (há várias traseiras e o
+// navegador trata o pedido como preferência). Agora escolhe a câmera pelo identificador e confere se trocou mesmo.
+async function idCamera(frente) {
+  try {
+    const devs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === "videoinput");
+    const rotulo = d => (d.label || "").toLowerCase();
+    const achou = devs.find(d => frente ? /front|frontal|user|selfie|facing front/.test(rotulo(d)) : /back|traseira|rear|environment|facing back/.test(rotulo(d)));
+    if (achou) return achou.deviceId;
+    // sem rótulo: no Android a 1ª costuma ser a traseira e a 2ª a frontal
+    if (devs.length >= 2) return frente ? devs[1].deviceId : devs[0].deviceId;
+  } catch {}
+  return null;
+}
+function ladoAtual(track) {
+  try { const st = track.getSettings(); if (st.facingMode) return st.facingMode === "user"; } catch {}
+  try { return /front|frontal|user/.test((track.label || "").toLowerCase()); } catch { return null; }
+}
 async function trocarCamera(paraFrontal) {
   frontal = paraFrontal;
   if (streamLocal) { fecharMidiaLocal(); await abrirMidiaLocal(); return; }   // sem central: a câmera é do próprio celular
   const R = LivekitClient, pub = room?.localParticipant.getTrackPublication(R.Track.Source.Camera);
-  try { await pub.videoTrack.restartTrack({ facingMode: frontal ? "user" : "environment" }); }
-  catch (e) {   // reserva: desliga e religa a câmera já com o lado certo
-    console.log(e);
+  const id = await idCamera(frontal);
+  const pedido = id ? { deviceId: { exact: id } } : { facingMode: { exact: frontal ? "user" : "environment" } };
+  let ok = false;
+  try {
+    await pub.videoTrack.restartTrack(pedido);
+    const lado = ladoAtual(pub.videoTrack.mediaStreamTrack);
+    ok = lado === null || lado === frontal;
+  } catch (e) { console.log("trocar câmera", e); }
+  if (!ok) {   // reserva: desliga e religa a câmera já com o lado certo
     try {
       await room.localParticipant.setCameraEnabled(false);
-      await room.localParticipant.setCameraEnabled(true, { facingMode: frontal ? "user" : "environment", resolution: resolucao() }, { simulcast: false, videoEncoding: codificacao() });
+      await room.localParticipant.setCameraEnabled(true, { ...(id ? { deviceId: id } : { facingMode: frontal ? "user" : "environment" }), resolution: resolucao() },
+                                                   { simulcast: false, videoEncoding: codificacao() });
       const p2 = room.localParticipant.getTrackPublication(R.Track.Source.Camera);
       if (p2 && p2.videoTrack) p2.videoTrack.attach($("video"));
     } catch (e2) { console.log(e2); }
